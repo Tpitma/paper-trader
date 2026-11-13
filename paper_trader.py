@@ -61,14 +61,18 @@ def sma(values, n):
 
 
 def signal(closes):
-    """Return 'buy', 'sell' or None, based on the last two bars."""
+    """Return 'buy' when the fast average is above the slow one (uptrend),
+    'sell' when it's below (downtrend), else None.
+
+    The bot only acts when this disagrees with what it holds, so trades
+    still happen at crossovers, but a late or skipped run can't miss one.
+    """
     if len(closes) < SLOW + 1:
         return None
     fast_now, slow_now = sma(closes, FAST), sma(closes, SLOW)
-    fast_prev, slow_prev = sma(closes[:-1], FAST), sma(closes[:-1], SLOW)
-    if fast_prev <= slow_prev and fast_now > slow_now:
+    if fast_now > slow_now:
         return "buy"
-    if fast_prev >= slow_prev and fast_now < slow_now:
+    if fast_now < slow_now:
         return "sell"
     return None
 
