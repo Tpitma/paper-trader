@@ -4,7 +4,7 @@ on:
   schedule:
     # Every 15 minutes, 13:00-21:59 UTC, Monday-Friday.
     # Covers US market hours all year; the bot itself checks if the market is open.
-    - cron: "*/15 13-21 * * 1-5"
+  - cron: "7,22,37,52 13-21 * * 1-5"
   workflow_dispatch:   # adds a "Run workflow" button for testing
 
 concurrency:
