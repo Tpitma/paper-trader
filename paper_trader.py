@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""
+paper_trader.py - a simple paper-trading bot (fake money only).
+
+Strategy: moving-average crossover, long only.
+  - BUY when the fast moving average crosses above the slow one.
+  - SELL when it crosses back below.
+This is a teaching strategy, not a money-maker. The point is to learn.
+
+Two modes
+---------
+1) Offline practice (no account needed):
+       python paper_trader.py --simulate
+   Runs the strategy on randomly generated prices and compares it with
+   simply buying and holding.
+
+2) Live paper trading with Alpaca (free, fake money):
+       export APCA_API_KEY_ID="your-paper-key"
+       export APCA_API_SECRET_KEY="your-paper-secret"
+       python paper_trader.py --symbol SPY
+   (On Windows PowerShell use:  $env:APCA_API_KEY_ID="..." )
+   The bot checks the market every few minutes while it's open, trades
+   on crossovers, and logs every trade to trades.csv. Stop with Ctrl+C.
+
+Uses only the Python standard library: nothing to install.
+"""
+
+import argparse
+import csv
+import json
+import os
+import random
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+# ----------------------------------------------------------------------
+# Settings (change these to experiment)
+# ----------------------------------------------------------------------
+FAST = 10                 # fast moving average length (bars)
+SLOW = 30                 # slow moving average length (bars)
+TIMEFRAME = "15Min"       # bar size: 1Min, 5Min, 15Min, 1Hour, 1Day
+POSITION_FRACTION = 0.10  # use at most 10% of account equity per trade
+CHECK_EVERY_SECONDS = 300 # how often the bot wakes up (5 minutes)
+MAX_DAILY_LOSS = 0.03     # stop trading for the day if equity drops 3%
+
+# Paper-trading endpoint ONLY. The bot refuses to run against anything else.
+TRADING_URL = "https://paper-api.alpaca.markets"
+DATA_URL = "https://data.alpaca.markets"
+LOG_FILE = "trades.csv"
+
+
+# ----------------------------------------------------------------------
+# Strategy (shared by both modes)
+# ----------------------------------------------------------------------
+def sma(values, n):
+    return sum(values[-n:]) / n
+
+
+def signal(closes):
+    """Return 'buy', 'sell' or None, based on the last two bars."""
+    if len(closes) < SLOW + 1:
+        return None
+    fast_now, slow_now = sma(closes, FAST), sma(closes, SLOW)
+    fast_prev, slow_prev = sma(closes[:-1], FAST), sma(closes[:-1], SLOW)
+    if fast_prev <= slow_prev and fast_now > slow_now:
+        return "buy"
+    if fast_prev >= slow_prev and fast_now < slow_now:
+        return "sell"
+    return None
+
+
+# ----------------------------------------------------------------------
+# Mode 1: offline simulation
+# ----------------------------------------------------------------------
+def simulate(bars=2000, seed=None, cost_per_trade=0.0005):
+    rng = random.Random(seed)
+    price, prices = 100.0, []
+    for _ in range(bars):
+        price *= 1 + rng.gauss(0.0001, 0.004)   # small drift + noise
+        prices.append(price)
+
+    cash, shares, trades = 10_000.0, 0, 0
+    for i in range(SLOW + 1, len(prices) + 1):
+        closes = prices[:i]
+        p = closes[-1]
+        s = signal(closes)
+        if s == "buy" and shares == 0:
+            shares = int(cash // (p * (1 + cost_per_trade)))
+            cash -= shares * p * (1 + cost_per_trade)
+            trades += 1
+        elif s == "sell" and shares > 0:
+            cash += shares * p * (1 - cost_per_trade)
+            shares = 0
+            trades += 1
+
+    final = cash + shares * prices[-1]
+    hold = 10_000.0 * prices[-1] / prices[0]
+    print(f"Simulated {bars} bars of random prices (seed={seed})")
+    print(f"  Start price {prices[0]:.2f} -> end price {prices[-1]:.2f}")
+    print(f"  Strategy:     £10,000 -> £{final:,.2f}  ({trades} trades)")
+    print(f"  Buy and hold: £10,000 -> £{hold:,.2f}")
+    print("Run it a few times with different --seed values: on random prices")
+    print("neither approach has a real edge, and costs drag the strategy down.")
+
+
+# ----------------------------------------------------------------------
+# Mode 2: Alpaca paper trading
+# ----------------------------------------------------------------------
+class Alpaca:
+    def __init__(self, key, secret):
+        if "paper-api" not in TRADING_URL:
+            sys.exit("Refusing to run: TRADING_URL is not the paper endpoint.")
+        self.headers = {
+            "APCA-API-KEY-ID": key,
+            "APCA-API-SECRET-KEY": secret,
+            "Content-Type": "application/json",
+        }
+
+    def _request(self, method, url, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method,
+                                     headers=self.headers)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                text = r.read().decode()
+                return json.loads(text) if text else None
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise RuntimeError(f"{method} {url} -> {e.code}: {e.read().decode()}")
+
+    def account(self):
+        return self._request("GET", f"{TRADING_URL}/v2/account")
+
+    def clock(self):
+        return self._request("GET", f"{TRADING_URL}/v2/clock")
+
+    def position_qty(self, symbol):
+        pos = self._request("GET", f"{TRADING_URL}/v2/positions/{symbol}")
+        return int(float(pos["qty"])) if pos else 0
+
+    def closes(self, symbol, limit=SLOW + 50):
+        start = (datetime.now(timezone.utc) - timedelta(days=10)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ")
+        q = urllib.parse.urlencode({
+            "timeframe": TIMEFRAME, "start": start, "limit": limit,
+            "sort": "desc", "feed": "iex",   # iex = free data feed
+        })
+        res = self._request("GET", f"{DATA_URL}/v2/stocks/{symbol}/bars?{q}")
+        bars = (res or {}).get("bars") or []
+        return [b["c"] for b in reversed(bars)]
+
+    def market_order(self, symbol, qty, side):
+        return self._request("POST", f"{TRADING_URL}/v2/orders", {
+            "symbol": symbol, "qty": str(qty), "side": side,
+            "type": "market", "time_in_force": "day",
+        })
+
+
+def log_trade(symbol, side, qty, price, equity):
+    new = not os.path.exists(LOG_FILE)
+    with open(LOG_FILE, "a", newline="") as f:
+        w = csv.writer(f)
+        if new:
+            w.writerow(["time_utc", "symbol", "side", "qty", "approx_price", "equity"])
+        w.writerow([datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    symbol, side, qty, f"{price:.2f}", f"{equity:.2f}"])
+
+
+def say(msg):
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+def check_once(api, symbol):
+    """One check of the market: trade if there's a signal, then return."""
+    clock = api.clock()
+    if not clock["is_open"]:
+        say(f"Market closed. Next open: {clock['next_open']}")
+        return
+
+    acct = api.account()
+    equity = float(acct["equity"])
+    # last_equity = account value at the previous day's close (from Alpaca)
+    start_equity = float(acct.get("last_equity") or equity)
+    if equity < start_equity * (1 - MAX_DAILY_LOSS):
+        say(f"Daily loss limit hit ({MAX_DAILY_LOSS:.0%}). No trading until tomorrow.")
+        return
+
+    closes = api.closes(symbol)
+    if len(closes) < SLOW + 1:
+        say(f"Not enough price data yet ({len(closes)} bars).")
+        return
+
+    price, held, s = closes[-1], api.position_qty(symbol), signal(closes)
+    say(f"{symbol} {price:.2f} | fast {sma(closes, FAST):.2f} "
+        f"slow {sma(closes, SLOW):.2f} | holding {held} | signal {s} "
+        f"| equity ${equity:,.2f}")
+
+    if s == "buy" and held == 0:
+        qty = int(equity * POSITION_FRACTION // price)
+        if qty > 0:
+            api.market_order(symbol, qty, "buy")
+            log_trade(symbol, "buy", qty, price, equity)
+            say(f"BUY {qty} {symbol} (paper)")
+    elif s == "sell" and held > 0:
+        api.market_order(symbol, held, "sell")
+        log_trade(symbol, "sell", held, price, equity)
+        say(f"SELL {held} {symbol} (paper)")
+
+
+def run_live(symbol, once=False):
+    key = os.environ.get("APCA_API_KEY_ID")
+    secret = os.environ.get("APCA_API_SECRET_KEY")
+    if not key or not secret:
+        sys.exit("Set APCA_API_KEY_ID and APCA_API_SECRET_KEY (paper keys) first.")
+
+    api = Alpaca(key, secret)
+    acct = api.account()
+    say(f"Connected to PAPER account. Equity ${float(acct['equity']):,.2f}")
+
+    if once:                                      # used by GitHub Actions
+        check_once(api, symbol)
+        return
+
+    while True:
+        try:
+            check_once(api, symbol)
+        except KeyboardInterrupt:
+            raise
+        except Exception as e:                    # keep running on hiccups
+            say(f"Error: {e}")
+        time.sleep(CHECK_EVERY_SECONDS)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Paper-trading bot (fake money).")
+    ap.add_argument("--simulate", action="store_true",
+                    help="offline practice on random prices, no account needed")
+    ap.add_argument("--seed", type=int, default=None, help="random seed for --simulate")
+    ap.add_argument("--symbol", default="SPY", help="stock/ETF ticker (default SPY)")
+    ap.add_argument("--once", action="store_true",
+                    help="check the market once and exit (for scheduled runs)")
+    args = ap.parse_args()
+    try:
+        if args.simulate:
+            simulate(seed=args.seed)
+        else:
+            run_live(args.symbol.upper(), once=args.once)
+    except KeyboardInterrupt:
+        say("Stopped.")
