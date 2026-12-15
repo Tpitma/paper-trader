@@ -7,12 +7,16 @@ Strategy: moving-average crossover, long only.
   - SELL when it crosses back below.
 This is a teaching strategy, not a money-maker. The point is to learn.
 
+The strategy itself lives in strategy.py, so backtest.py tests exactly the
+same rule that runs here.
+
 Two modes
 ---------
 1) Offline practice (no account needed):
        python paper_trader.py --simulate
-   Runs the strategy on randomly generated prices and compares it with
-   simply buying and holding.
+   Runs the backtester on randomly generated prices and compares the
+   strategy with simply buying and holding. For real historical prices use
+   fetch_data.py and backtest.py (see README.md).
 
 2) Live paper trading with Alpaca (free, fake money):
        export APCA_API_KEY_ID="your-paper-key"
@@ -29,7 +33,6 @@ import argparse
 import csv
 import json
 import os
-import random
 import sys
 import time
 import urllib.error
@@ -37,13 +40,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from strategy import FAST, SLOW, TIMEFRAME, POSITION_FRACTION, sma, signal
+
 # ----------------------------------------------------------------------
-# Settings (change these to experiment)
+# Settings (strategy settings are in strategy.py)
 # ----------------------------------------------------------------------
-FAST = 10                 # fast moving average length (bars)
-SLOW = 30                 # slow moving average length (bars)
-TIMEFRAME = "15Min"       # bar size: 1Min, 5Min, 15Min, 1Hour, 1Day
-POSITION_FRACTION = 0.10  # use at most 10% of account equity per trade
 CHECK_EVERY_SECONDS = 300 # how often the bot wakes up (5 minutes)
 MAX_DAILY_LOSS = 0.03     # stop trading for the day if equity drops 3%
 
@@ -53,62 +54,21 @@ DATA_URL = "https://data.alpaca.markets"
 LOG_FILE = "trades.csv"
 
 
-# ----------------------------------------------------------------------
-# Strategy (shared by both modes)
-# ----------------------------------------------------------------------
-def sma(values, n):
-    return sum(values[-n:]) / n
+def timeframe_minutes(tf):
+    """'15Min' -> 15, '1Hour' -> 60, '1Day' -> 1440."""
+    for suffix, mult in (("Min", 1), ("Hour", 60), ("Day", 1440)):
+        if tf.endswith(suffix):
+            return int(tf[:-len(suffix)]) * mult
+    raise ValueError(f"unknown timeframe {tf!r}")
 
 
-def signal(closes):
-    """Return 'buy' when the fast average is above the slow one (uptrend),
-    'sell' when it's below (downtrend), else None.
-
-    The bot only acts when this disagrees with what it holds, so trades
-    still happen at crossovers, but a late or skipped run can't miss one.
-    """
-    if len(closes) < SLOW + 1:
-        return None
-    fast_now, slow_now = sma(closes, FAST), sma(closes, SLOW)
-    if fast_now > slow_now:
-        return "buy"
-    if fast_now < slow_now:
-        return "sell"
-    return None
-
-
-# ----------------------------------------------------------------------
-# Mode 1: offline simulation
-# ----------------------------------------------------------------------
-def simulate(bars=2000, seed=None, cost_per_trade=0.0005):
-    rng = random.Random(seed)
-    price, prices = 100.0, []
-    for _ in range(bars):
-        price *= 1 + rng.gauss(0.0001, 0.004)   # small drift + noise
-        prices.append(price)
-
-    cash, shares, trades = 10_000.0, 0, 0
-    for i in range(SLOW + 1, len(prices) + 1):
-        closes = prices[:i]
-        p = closes[-1]
-        s = signal(closes)
-        if s == "buy" and shares == 0:
-            shares = int(cash // (p * (1 + cost_per_trade)))
-            cash -= shares * p * (1 + cost_per_trade)
-            trades += 1
-        elif s == "sell" and shares > 0:
-            cash += shares * p * (1 - cost_per_trade)
-            shares = 0
-            trades += 1
-
-    final = cash + shares * prices[-1]
-    hold = 10_000.0 * prices[-1] / prices[0]
-    print(f"Simulated {bars} bars of random prices (seed={seed})")
-    print(f"  Start price {prices[0]:.2f} -> end price {prices[-1]:.2f}")
-    print(f"  Strategy:     £10,000 -> £{final:,.2f}  ({trades} trades)")
-    print(f"  Buy and hold: £10,000 -> £{hold:,.2f}")
-    print("Run it a few times with different --seed values: on random prices")
-    print("neither approach has a real edge, and costs drag the strategy down.")
+def completed_bars(bars, now, tf=TIMEFRAME):
+    """Drop the newest bar if it hasn't finished yet. A bar stamped t covers
+    [t, t + timeframe); deciding on an unfinished bar would act on a price
+    that can still change, and wouldn't match the backtest."""
+    length = timedelta(minutes=timeframe_minutes(tf))
+    return [b for b in bars
+            if datetime.fromisoformat(b["t"].replace("Z", "+00:00")) + length <= now]
 
 
 # ----------------------------------------------------------------------
@@ -148,15 +108,45 @@ class Alpaca:
         return int(float(pos["qty"])) if pos else 0
 
     def closes(self, symbol, limit=SLOW + 50):
-        start = (datetime.now(timezone.utc) - timedelta(days=10)).strftime(
-            "%Y-%m-%dT%H:%M:%SZ")
+        now = datetime.now(timezone.utc)
+        start = (now - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
         q = urllib.parse.urlencode({
             "timeframe": TIMEFRAME, "start": start, "limit": limit,
             "sort": "desc", "feed": "iex",   # iex = free data feed
         })
         res = self._request("GET", f"{DATA_URL}/v2/stocks/{symbol}/bars?{q}")
-        bars = (res or {}).get("bars") or []
-        return [b["c"] for b in reversed(bars)]
+        bars = list(reversed((res or {}).get("bars") or []))
+        return [b["c"] for b in completed_bars(bars, now)]
+
+    def history(self, symbol, timeframe, start, end=None, feed="iex"):
+        """All bars between start and end (ISO dates), following pages."""
+        params = {"timeframe": timeframe, "start": start, "limit": 10000,
+                  "adjustment": "all", "feed": feed, "sort": "asc"}
+        if end:
+            params["end"] = end
+        bars, token = [], None
+        while True:
+            if token:
+                params["page_token"] = token
+            q = urllib.parse.urlencode(params)
+            res = self._request("GET", f"{DATA_URL}/v2/stocks/{symbol}/bars?{q}") or {}
+            bars.extend(res.get("bars") or [])
+            token = res.get("next_page_token")
+            if not token:
+                return bars
+
+    def filled_orders(self, symbol=None):
+        """Closed orders that actually filled, oldest first."""
+        params = {"status": "closed", "limit": 500, "direction": "asc"}
+        if symbol:
+            params["symbols"] = symbol
+        q = urllib.parse.urlencode(params)
+        orders = self._request("GET", f"{TRADING_URL}/v2/orders?{q}") or []
+        return [o for o in orders if float(o.get("filled_qty") or 0) > 0]
+
+    def portfolio_history(self, period="1A", timeframe="1D"):
+        q = urllib.parse.urlencode({"period": period, "timeframe": timeframe})
+        return self._request("GET", f"{TRADING_URL}/v2/account/portfolio/history?{q}")
 
     def market_order(self, symbol, qty, side):
         return self._request("POST", f"{TRADING_URL}/v2/orders", {
@@ -251,7 +241,11 @@ if __name__ == "__main__":
     args = ap.parse_args()
     try:
         if args.simulate:
-            simulate(seed=args.seed)
+            import backtest
+            seed_args = [] if args.seed is None else ["--seed", str(args.seed)]
+            backtest.main(["--synthetic", "--no-save"] + seed_args)
+            print("\nOn random prices no strategy has a real edge: run it with a "
+                  "few different --seed values and watch costs drag it down.")
         else:
             run_live(args.symbol.upper(), once=args.once)
     except KeyboardInterrupt:
