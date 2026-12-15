@@ -40,3 +40,24 @@ def signal(closes, fast=FAST, slow=SLOW):
     if fast_now < slow_now:
         return "sell"
     return None
+
+
+def signal_series(closes, fast=FAST, slow=SLOW):
+    """signal() for every bar at once: element i equals
+    signal(closes[:i + 1]). Uses running sums so long backtests stay fast."""
+    if fast >= slow:
+        raise ValueError("fast must be shorter than slow")
+    prefix = [0.0]
+    for c in closes:
+        prefix.append(prefix[-1] + c)
+    out = []
+    for i in range(len(closes)):
+        n = i + 1
+        if n < slow + 1:
+            out.append(None)
+            continue
+        fast_now = (prefix[n] - prefix[n - fast]) / fast
+        slow_now = (prefix[n] - prefix[n - slow]) / slow
+        out.append("buy" if fast_now > slow_now
+                   else "sell" if fast_now < slow_now else None)
+    return out

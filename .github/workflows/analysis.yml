@@ -1,0 +1,66 @@
+name: Analysis
+
+# Runs the live trade report and the backtests on GitHub, using the same
+# Alpaca paper keys as the bot. Start it from the Actions tab with
+# "Run workflow". Results appear on the run's summary page and can be
+# downloaded as "analysis-results".
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "Backtest start date (YYYY-MM-DD)"
+        default: "2020-01-01"
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash   # makes a failing script fail the step, even through tee
+    env:
+      APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+      APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install matplotlib (for charts)
+        run: pip install matplotlib
+
+      - name: Live trades report
+        continue-on-error: true
+        run: python live_report.py --symbol SPY | tee results_live.txt
+
+      - name: Download historical prices
+        run: python fetch_data.py --symbol SPY --timeframe 15Min --start "${{ inputs.start }}"
+
+      - name: Backtest (whole period and each year)
+        run: python backtest.py data/SPY_15Min.csv --by-year | tee results_backtest.txt
+
+      - name: Backtest with higher costs (3 bps)
+        run: python backtest.py data/SPY_15Min.csv --cost-bps 3 --no-save | tee results_costs.txt
+
+      - name: Parameter sweep
+        run: python backtest.py data/SPY_15Min.csv --sweep | tee results_sweep.txt
+
+      - name: Write summary
+        if: always()
+        run: |
+          mkdir -p results
+          for f in results_*.txt; do
+            [ -f "$f" ] || continue
+            cp "$f" results/
+            echo "### ${f%.txt}" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat "$f" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: analysis-results
+          path: results/

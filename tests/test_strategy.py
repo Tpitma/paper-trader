@@ -38,5 +38,18 @@ class TestSignal(unittest.TestCase):
                          strategy.signal(tail, 10, 30))
 
 
+class TestSignalSeries(unittest.TestCase):
+    def test_matches_signal_bar_by_bar(self):
+        import random
+        rng = random.Random(0)
+        price, closes = 100.0, []
+        for _ in range(600):
+            price *= 1 + rng.gauss(0, 0.01)
+            closes.append(price)
+        series = strategy.signal_series(closes, 10, 30)
+        for i in range(len(closes)):
+            self.assertEqual(series[i], strategy.signal(closes[:i + 1], 10, 30), i)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -96,7 +96,7 @@ def run_backtest(bars, fast=strategy.FAST, slow=strategy.SLOW,
     """Simulate the strategy. Returns a dict with the equity curve, the
     completed round trips and some bookkeeping."""
     cost = cost_bps / 10_000
-    closes = [b["close"] for b in bars]
+    signals = strategy.signal_series([b["close"] for b in bars], fast, slow)
     cash, shares = start_cash, 0
     entry = None
     pending = None
@@ -132,8 +132,7 @@ def run_backtest(bars, fast=strategy.FAST, slow=strategy.SLOW,
             bars_in_market += 1
 
         # 3) Decide using only prices we have seen so far.
-        window = closes[max(0, i - slow): i + 1]
-        s = strategy.signal(window, fast, slow)
+        s = signals[i]
         if (s == "buy" and shares == 0) or (s == "sell" and shares > 0):
             pending = s
 
