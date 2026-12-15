@@ -2,9 +2,9 @@
 
 ## 1. What I built
 
-A bot that trades SPY (an ETF tracking the S&P 500) on an Alpaca **paper** account with fake money. GitHub Actions runs it every 15 minutes during US market hours. The rule is a moving-average crossover: hold SPY while the 10-bar average of 15-minute closes is above the 30-bar average, and sell when it drops below. Each trade uses 10% of the account.
+I created a bot that trades SPY which is an ETF that tracks the S&P 500 on an Alpaca account paper trading with fake money. I created Github actions to run the bot every 15 minutes during hours when the US markets are open. I made the bot use a moving-average crossover: hold when the 10-bar average of 15-minute closes is above the 30 bar average and sell when it is below. Each trade used 10% of the account. 
 
-To find out whether the strategy actually works, I built a backtester that replays the same code over historical prices. It fills orders at the next bar's open (so it can't see the future), charges trading costs, and compares the result with simply holding SPY.
+To actually check the success of my bot a made a back tester that replays the same code over historical data from 2020. It fills orders at the next bar's open (so it can't see the future), charges trading costs, and compares the result with simply holding the stock over the same amount of time.
 
 ## 2. Live results (paper account)
 
