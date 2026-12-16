@@ -29,23 +29,23 @@ SPY, 15-minute bars, July 2020 to December 2026 (47,628 bars, 6.4 years), with a
 | Buy & hold 10% (fair comparison) | +13.12% | +1.95% | 0.80 | −3.8% |
 | Buy & hold 100% | +134.41% | +14.27% | 0.89 | −26.4% |
 
-By year, the strategy lost money in 2022 (−2.55%) and 2026 (−0.14%) and made small gains in the other years, but it **never beat holding the same 10% of SPY in any year**, not even in the 2022 bear market, where a trend-following rule should help most.
+By year, the strategy lost money in 2022 (−2.55%) and 2026 (−0.14%) and made small gains in the other years, but it **never beat holding the same 10% of SPY in any year**.
 
 ## 4. Why did it lose?
 
-- **Market direction (live).** Most of the live loss came from SPY falling. Holding would have lost more, so the live result on its own doesn't show the bot is broken.
-- **No real edge (backtest).** Only 36% of trades won. The average win ($90.60) was bigger than the average loss ($50.36), but the two almost cancel out: the strategy made under $1 per trade on average after costs ($800 over 905 trades). That is essentially zero.
+- **Market direction (live).** Most of my live losses just came from the market falling. Holding would have lost even more, so the live losses don't show that the bot is broken.
+- **No real edge (backtest).** Only 36% of trades won. The average win ($90.60) was bigger than the average loss ($50.36) but the wins and losses almost cancel out: the strategy made under $1 per trade on average after costs ($800 over 905 trades). That is essentially zero.
 - **Too many trades.** About 140 round trips a year. Over the full period, costs came to $1,780, which took the result from +2.64% down to +0.80%. At 3 bps per fill instead of 1, the strategy loses money overall (−2.68%).
 - **Whipsaw.** On 15-minute bars the averages cross constantly in sideways markets, producing many small false signals.
-- **Bad parameters.** Of 16 fast/slow combinations tested, 10/30 came **last**. Slower settings that trade less did better (best: 5/200, +6.22%), but **none beat buy-and-hold**. The best combination was also picked with hindsight, so it would probably do worse on new data.
+- **Bad parameters.** Of 16 fast/slow combinations tested, 10/30 came **last**. Slower settings that trade less did better (best: 5/200, +6.22%), but **none beat just holding the market**. I also picked the best combination with hindsight, so it would probably do worse on new data.
 - **Small sample.** 11 live trades is far too few to judge anything. Over the backtest, yearly win rates ranged from 29% to 49%, so a run of 2 wins in 11 is well within normal bad luck.
 
 ## 5. What I learned
 
-- A live result means little without a benchmark: my bot "lost money" but did better than holding.
-- Backtests have to fill on the next bar and include costs, or they flatter the strategy.
-- Trading costs matter most for strategies that trade often. Here they turned a tiny gain into a loss.
-- A few weeks of results can't separate skill from luck. Years of data and many trades are needed.
+- Live results are not always representative of the success of the bot. Holding would have lost more over the same time period.
+- Backtests have to fill on the next bar and include costs, or they make the strategy seem better than it is.
+- Trading costs are very important to account for when making many trades, in my case they turned a small gain into a loss.
+- A few weeks of results can't be used to tell betweeen skill and luck. Lots of trades over years are needed.
 - Choosing the best parameters from a sweep is a form of overfitting, so the winner has to be checked on data it wasn't chosen on.
 
 ## 6. What I'd try next
