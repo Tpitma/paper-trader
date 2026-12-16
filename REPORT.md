@@ -2,9 +2,9 @@
 
 ## 1. What I built
 
-I created a bot that trades SPY which is an ETF that tracks the S&P 500 on an Alpaca account paper trading with fake money. I created Github actions to run the bot every 15 minutes during hours when the US markets are open. I made the bot use a moving-average crossover: hold when the 10-bar average of 15-minute closes is above the 30 bar average and sell when it is below. Each trade used 10% of the account. 
+I created a bot that trades SPY which is an ETF that tracks the S&P 500 on an Alpaca account paper trading with fake money. I used Github actions to run the bot every 15 minutes during hours when the US markets are open. I made the bot use a moving-average crossover: buy and hold when the 10-bar average of 15-minute closes is above the 30 bar average and sell when it is below. Each trade used 10% of the account. 
 
-To actually check the success of my bot a made a back tester that replays the same code over historical data from 2020. It fills orders at the next bar's open (so it can't see the future), charges trading costs, and compares the result with simply holding the stock over the same amount of time.
+To actually check the success of my bot I made a back tester that replays the same code over historical data from mid 2020. It fills orders at the next bar's open (so it can't see the future), charges trading costs, and compares the result with simply holding the stock over the same amount of time.
 
 ## 2. Live results (paper account)
 
@@ -45,7 +45,7 @@ By year, the strategy lost money in 2022 (−2.55%) and 2026 (−0.14%) and made
 - Live results are not always representative of the success of the bot. Holding would have lost more over the same time period.
 - Backtests have to fill on the next bar and include costs, or they make the strategy seem better than it is.
 - Trading costs are very important to account for when making many trades, in my case they turned a small gain into a loss.
-- A few weeks of results can't be used to tell betweeen skill and luck. Lots of trades over years are needed.
+- A few weeks of results can't be used to tell between skill and luck. Lots of trades over years are needed.
 - Choosing the best parameters from a sweep is a form of overfitting, so the winner has to be checked on data it wasn't chosen on.
 
 ## 6. What I'd try next
