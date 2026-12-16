@@ -16,7 +16,7 @@ To actually check the success of my bot a made a back tester that replays the sa
 | Total P&L | **−$469.60** |
 | Holding the same 13 shares instead | **−$541.34** |
 
-SPY fell from about $734 to $693 (−5.6%) over these weeks. The bot lost money, but **less than just holding**, because it was out of the market for part of the fall.
+SPY fell from about $734 to $693 (−5.6%) over these weeks. The bot lost money, but **less than just holding**, because it was out of the market for some of the fall.
 
 ## 3. Backtest results
 
